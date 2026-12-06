@@ -50,6 +50,7 @@ use App\Http\Controllers\MasterData\ProductPackagingController;
 use App\Http\Controllers\MasterData\RawMaterialController;
 use App\Http\Controllers\Navigation\NavigationController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OnlineOrders\AmazonLabelController;
 use App\Http\Controllers\OnlineOrders\BlinkitLabelController;
 use App\Http\Controllers\OnlineOrders\BrandController;
 use App\Http\Controllers\OnlineOrders\CatchUpController;
@@ -274,6 +275,13 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::post('blinkit-labels', [BlinkitLabelController::class, 'store'])->name('blinkit-labels.store');
     Route::patch('blinkit-labels/{blinkitProduct}', [BlinkitLabelController::class, 'update'])->name('blinkit-labels.update');
     Route::get('blinkit-labels/{blinkitProduct}/print', [BlinkitLabelController::class, 'print'])->name('blinkit-labels.print');
+
+    // Amazon: one sticker a bottle, with Amazon's barcode, the name, MRP and dates.
+    Route::get('amazon-labels', [AmazonLabelController::class, 'index'])->name('amazon-labels.index');
+    Route::post('amazon-labels', [AmazonLabelController::class, 'store'])->name('amazon-labels.store');
+    Route::get('amazon-labels/print', [AmazonLabelController::class, 'print'])->name('amazon-labels.print');
+    Route::get('amazon-labels/bars', [AmazonLabelController::class, 'bars'])->name('amazon-labels.bars');
+    Route::patch('amazon-labels/{amazonProduct}', [AmazonLabelController::class, 'update'])->name('amazon-labels.update');
     Route::post('online-orders/scan-back', [ReturnController::class, 'scanBack'])->name('online-orders.scan-back.store');
     Route::get('online-orders/pick-list', [OnlineOrderController::class, 'pickList'])->name('online-orders.pick-list');
     Route::post('online-orders/returns', [ReturnController::class, 'store'])->name('online-orders.returns.store');

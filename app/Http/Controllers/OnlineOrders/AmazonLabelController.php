@@ -133,6 +133,9 @@ class AmazonLabelController extends Controller
      */
     private function validated(Request $request, ?AmazonProduct $product = null): array
     {
+        // Codes are kept in capitals, so one typed in small letters is still found on file.
+        $request->merge(['fnsku' => strtoupper(trim((string) $request->input('fnsku')))]);
+
         $data = $request->validate([
             'product_name' => ['required', 'string', 'max:120'],
             'fnsku' => ['required', 'string', 'max:32', self::CODE, Rule::unique('amazon_products', 'fnsku')->ignore($product?->id)],
@@ -144,6 +147,6 @@ class AmazonLabelController extends Controller
             'fnsku.unique' => 'Another product already has this Amazon code.',
         ]);
 
-        return [...$data, 'fnsku' => strtoupper(trim($data['fnsku']))];
+        return $data;
     }
 }

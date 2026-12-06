@@ -194,19 +194,15 @@ function AmazonLabel({ row, bars }: { row: Row; bars: BarList }) {
 export default function AmazonLabels({
     products,
     most,
-    lines,
     can,
 }: {
     products: Product[];
     most: number;
-    lines: number;
     can: { manage: boolean; print: boolean };
 }) {
     const nextKey = useRef(1);
     const [rows, setRows] = useState<Row[]>([]);
     const [focused, setFocused] = useState<number | null>(null);
-    const [mfg, setMfg] = useState('');
-    const [exp, setExp] = useState('');
     const [pick, setPick] = useState('');
     const [saveNote, setSaveNote] = useState<string | null>(null);
     const [barCache, setBarCache] = useState<Record<string, BarList>>({});
@@ -229,8 +225,8 @@ export default function AmazonLabels({
                 code: '',
                 name: '',
                 mrp: '',
-                mfg,
-                exp,
+                mfg: '',
+                exp: '',
                 copies: '',
                 ...partial,
             },
@@ -303,30 +299,19 @@ export default function AmazonLabels({
         );
 
     const problems = rows.map((r) => problem(r, most));
-    const total = rows.reduce((sum, r) => sum + (Number(r.copies) || 0), 0);
-    const firstProblem =
-        rows.length === 0
-            ? null
-            : (problems.find((p) => p !== null) ??
-              (total > most
-                  ? `Print at most ${most} labels in one file.`
-                  : null));
-    const canPrint = can.print && rows.length > 0 && firstProblem === null;
-
-    const printUrl = useMemo(() => {
-        const query = new URLSearchParams();
-
-        rows.forEach((r, i) => {
-            query.set(`lines[${i}][code]`, r.code.trim());
-            query.set(`lines[${i}][name]`, r.name.trim());
-            query.set(`lines[${i}][mrp]`, r.mrp.trim());
-            query.set(`lines[${i}][mfg]`, r.mfg);
-            query.set(`lines[${i}][exp]`, r.exp);
-            query.set(`lines[${i}][copies]`, r.copies.trim());
+    /** The PDF of one row alone: each product prints on its own. */
+    const printUrl = (r: Row): string => {
+        const query = new URLSearchParams({
+            'lines[0][code]': r.code.trim(),
+            'lines[0][name]': r.name.trim(),
+            'lines[0][mrp]': r.mrp.trim(),
+            'lines[0][mfg]': r.mfg,
+            'lines[0][exp]': r.exp,
+            'lines[0][copies]': r.copies.trim(),
         });
 
         return `${printRoute().url}?${query.toString()}`;
-    }, [rows]);
+    };
 
     const edit = (p: Product) => {
         setEditing(p.id);
@@ -405,44 +390,6 @@ export default function AmazonLabels({
                     </div>
 
                     <div className="grid gap-4 p-4">
-                        <div className="flex flex-wrap items-end gap-3">
-                            <div className="grid gap-1">
-                                <Label htmlFor="az-mfg">
-                                    Manufacturing date
-                                </Label>
-                                <Input
-                                    id="az-mfg"
-                                    type="month"
-                                    value={mfg}
-                                    onChange={(e) => setMfg(e.target.value)}
-                                />
-                            </div>
-                            <div className="grid gap-1">
-                                <Label htmlFor="az-exp">Expiry date</Label>
-                                <Input
-                                    id="az-exp"
-                                    type="month"
-                                    value={exp}
-                                    onChange={(e) => setExp(e.target.value)}
-                                />
-                            </div>
-                            <Button
-                                variant="outline"
-                                disabled={rows.length === 0}
-                                onClick={() =>
-                                    setRows((all) =>
-                                        all.map((r) => ({ ...r, mfg, exp })),
-                                    )
-                                }
-                            >
-                                Put these dates on every row
-                            </Button>
-                            <p className="text-muted-foreground max-w-md text-xs">
-                                New rows start with these dates. Each row's
-                                dates can still be typed on the row itself.
-                            </p>
-                        </div>
-
                         {saveNote && (
                             <p
                                 role="alert"
@@ -460,7 +407,7 @@ export default function AmazonLabels({
                             </p>
                         ) : (
                             <div className="overflow-x-auto">
-                                <table className="w-full min-w-[820px] text-sm">
+                                <table className="w-full min-w-[900px] text-sm">
                                     <thead>
                                         <tr className="text-muted-foreground text-left text-xs">
                                             <th className="px-1 py-1.5 font-medium">
@@ -481,6 +428,7 @@ export default function AmazonLabels({
                                             <th className="px-1 py-1.5 font-medium">
                                                 Labels
                                             </th>
+                                            {can.print && <th />}
                                             <th />
                                         </tr>
                                     </thead>
@@ -618,6 +566,42 @@ export default function AmazonLabels({
                                                         }
                                                     />
                                                 </td>
+                                                {can.print && (
+                                                    <td className="w-28 p-1">
+                                                        <Button
+                                                            asChild
+                                                            size="sm"
+                                                            className="w-full"
+                                                            disabled={
+                                                                problems[i] !==
+                                                                null
+                                                            }
+                                                        >
+                                                            <a
+                                                                href={
+                                                                    problems[
+                                                                        i
+                                                                    ] === null
+                                                                        ? printUrl(
+                                                                              r,
+                                                                          )
+                                                                        : undefined
+                                                                }
+                                                                target="_blank"
+                                                                rel="noopener"
+                                                                aria-disabled={
+                                                                    problems[
+                                                                        i
+                                                                    ] !== null
+                                                                }
+                                                                aria-label={`Print ${r.copies || 0} label(s) of ${r.name || 'this row'}`}
+                                                            >
+                                                                <Printer className="size-4" />
+                                                                Print
+                                                            </a>
+                                                        </Button>
+                                                    </td>
+                                                )}
                                                 <td className="w-10 p-1">
                                                     <Button
                                                         variant="ghost"
@@ -667,47 +651,13 @@ export default function AmazonLabels({
                             </div>
                         )}
 
-                        {rows.length > 0 && (
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <p className="text-sm font-medium">
-                                    {total} label(s) of {rows.length} product(s)
-                                    · {Math.ceil(total / 2)} row(s) of the roll
-                                    {rows.length > lines &&
-                                        ` · at most ${lines} products in one file`}
-                                </p>
-                                {can.print && (
-                                    <div className="flex flex-col items-end gap-1">
-                                        <Button
-                                            asChild
-                                            disabled={
-                                                !canPrint || rows.length > lines
-                                            }
-                                        >
-                                            <a
-                                                href={
-                                                    canPrint &&
-                                                    rows.length <= lines
-                                                        ? printUrl
-                                                        : undefined
-                                                }
-                                                target="_blank"
-                                                rel="noopener"
-                                                aria-disabled={
-                                                    !canPrint ||
-                                                    rows.length > lines
-                                                }
-                                            >
-                                                <Printer className="size-4" />
-                                                Print {total} label(s)
-                                            </a>
-                                        </Button>
-                                        <p className="text-muted-foreground text-xs">
-                                            {firstProblem ??
-                                                'Opens a PDF at the exact label size. Print it at 100% (actual size), not "fit to page".'}
-                                        </p>
-                                    </div>
-                                )}
-                            </div>
+                        {rows.length > 0 && can.print && (
+                            <p className="text-muted-foreground text-xs">
+                                Each row prints on its own: Print opens a PDF of
+                                that product's labels at the exact label size.
+                                Print it at 100% (actual size), not "fit to
+                                page".
+                            </p>
                         )}
                     </div>
                 </section>

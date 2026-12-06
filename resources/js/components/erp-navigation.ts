@@ -69,6 +69,7 @@ import {
     report as onlineOrdersReport,
     scanBack as onlineOrdersScanBack,
 } from '@/routes/online-orders';
+import { index as amazonLabelsIndex } from '@/routes/amazon-labels';
 import { index as blinkitLabelsIndex } from '@/routes/blinkit-labels';
 import { index as returnsIndex } from '@/routes/online-orders/returns';
 import { index as packagingMaterialsIndex } from '@/routes/packaging-materials';
@@ -449,7 +450,7 @@ export function placeGroups(place: Place, places: Place[]): ErpNavGroup[] {
                     ],
                 },
                 {
-                    label: 'Blinkit',
+                    label: 'Product labels',
                     items: [
                         {
                             title: 'Blinkit Labels',
@@ -457,6 +458,14 @@ export function placeGroups(place: Place, places: Place[]): ErpNavGroup[] {
                             icon: Tag,
                             permission: 'marketplace.view',
                             keywords: 'blinkit sku box label barcode upc mrp',
+                        },
+                        {
+                            title: 'Amazon Labels',
+                            href: amazonLabelsIndex().url,
+                            icon: Tag,
+                            permission: 'marketplace.view',
+                            keywords:
+                                'amazon fnsku fba sticker label barcode mrp expiry',
                         },
                     ],
                 },

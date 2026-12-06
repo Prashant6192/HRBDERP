@@ -153,6 +153,7 @@ class DataResetService
         ['formula_versions', 'formulas'],
         ['formulas', 'formulas'],
         ['blinkit_products', 'materials'],
+        ['amazon_products', 'materials'],
         ['marketplace_listing_components', 'materials'],
         ['marketplace_listings', 'materials'],
         ['store_item_levels', 'materials'],

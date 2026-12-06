@@ -9,8 +9,6 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Barryvdh\DomPDF\PDF as Document;
 use Carbon\CarbonImmutable;
 use InvalidArgumentException;
-use Smalot\PdfParser\Parser;
-use Throwable;
 
 /**
  * Amazon's product stickers as a PDF at the size of the label stock:
@@ -86,31 +84,6 @@ class AmazonLabelService
 
         return Pdf::loadView('pdf.amazon-labels', ['labels' => $labels, 'rows' => array_chunk($order, 2)])
             ->setPaper([0, 0, $points(100), $points(25)], 'portrait');
-    }
-
-    /**
-     * How many stickers of each code Amazon's own label file holds, in the
-     * order the file first shows them. Amazon's codes are ten characters:
-     * X0… for a product labelled by the seller, B0… for one sold under its
-     * listing number.
-     *
-     * @return array<string, int>
-     */
-    public function count(string $pdf): array
-    {
-        try {
-            $text = (new Parser)->parseContent($pdf)->getText();
-        } catch (Throwable) {
-            throw new InvalidArgumentException('This file could not be read. Upload the label PDF exactly as Amazon gave it.');
-        }
-
-        preg_match_all('/(?<![A-Z0-9])[XB]0[A-Z0-9]{8}(?![A-Z0-9])/', $text, $found);
-
-        if ($found[0] === []) {
-            throw new InvalidArgumentException('No Amazon codes were found in this file. Upload the product label PDF Amazon gives for a shipment.');
-        }
-
-        return array_count_values($found[0]);
     }
 
     public static function money(string|float|int $mrp): string

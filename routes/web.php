@@ -281,7 +281,6 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::post('amazon-labels', [AmazonLabelController::class, 'store'])->name('amazon-labels.store');
     Route::get('amazon-labels/print', [AmazonLabelController::class, 'print'])->name('amazon-labels.print');
     Route::get('amazon-labels/bars', [AmazonLabelController::class, 'bars'])->name('amazon-labels.bars');
-    Route::post('amazon-labels/read', [AmazonLabelController::class, 'read'])->name('amazon-labels.read');
     Route::patch('amazon-labels/{amazonProduct}', [AmazonLabelController::class, 'update'])->name('amazon-labels.update');
     Route::post('online-orders/scan-back', [ReturnController::class, 'scanBack'])->name('online-orders.scan-back.store');
     Route::get('online-orders/pick-list', [OnlineOrderController::class, 'pickList'])->name('online-orders.pick-list');

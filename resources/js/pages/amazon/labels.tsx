@@ -1,13 +1,6 @@
-import { Head, useForm } from '@inertiajs/react';
-import { FileUp, Keyboard, Plus, Printer, Trash2 } from 'lucide-react';
-import {
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
-    type ChangeEvent,
-    type FormEvent,
-} from 'react';
+import { Head, router, useForm } from '@inertiajs/react';
+import { Keyboard, Plus, Printer, Save, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import InputError from '@/components/input-error';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
@@ -19,7 +12,6 @@ import {
     bars as barsRoute,
     index as labelsIndex,
     print as printRoute,
-    read as readRoute,
     store,
     update,
 } from '@/routes/amazon-labels';
@@ -211,17 +203,12 @@ export default function AmazonLabels({
     can: { manage: boolean; print: boolean };
 }) {
     const nextKey = useRef(1);
-    const fileInput = useRef<HTMLInputElement>(null);
     const [rows, setRows] = useState<Row[]>([]);
     const [focused, setFocused] = useState<number | null>(null);
     const [mfg, setMfg] = useState('');
     const [exp, setExp] = useState('');
     const [pick, setPick] = useState('');
-    const [reading, setReading] = useState(false);
-    const [fileNote, setFileNote] = useState<{
-        ok: boolean;
-        text: string;
-    } | null>(null);
+    const [saveNote, setSaveNote] = useState<string | null>(null);
     const [barCache, setBarCache] = useState<Record<string, BarList>>({});
 
     const [editing, setEditing] = useState<number | 'new' | null>(null);
@@ -293,87 +280,27 @@ export default function AmazonLabels({
         };
     }, [shownCode, barCache]);
 
-    const readFile = async (e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-
-        if (!file) {
-            return;
-        }
-
-        setReading(true);
-        setFileNote(null);
-
-        try {
-            const body = new FormData();
-            body.append('file', file);
-            const response = await fetch(readRoute().url, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    Accept: 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-XSRF-TOKEN': decodeURIComponent(
-                        document.cookie.match(
-                            /(?:^|; )XSRF-TOKEN=([^;]+)/,
-                        )?.[1] ?? '',
+    // A row typed by hand is kept for next time as a product on file.
+    const keep = (r: Row) =>
+        router.post(
+            store().url,
+            {
+                product_name: r.name.trim(),
+                fnsku: r.code.trim(),
+                seller_sku: '',
+                mrp: r.mrp.trim(),
+            },
+            {
+                preserveScroll: true,
+                preserveState: true,
+                onError: (errors) =>
+                    setSaveNote(
+                        Object.values(errors)[0] ??
+                            'This product could not be saved.',
                     ),
-                },
-                body,
-            });
-            const data = (await response.json()) as {
-                codes?: { code: string; count: number }[];
-                total?: number;
-                message?: string;
-                errors?: Record<string, string[]>;
-            };
-
-            if (!response.ok || !data.codes) {
-                setFileNote({
-                    ok: false,
-                    text:
-                        data.errors?.file?.[0] ??
-                        data.message ??
-                        'The file could not be read. Try again.',
-                });
-
-                return;
-            }
-
-            const fresh = data.codes.map(({ code, count }) => {
-                const p = byCode.get(code.toUpperCase());
-
-                return {
-                    key: nextKey.current++,
-                    code,
-                    name: p?.product_name ?? '',
-                    mrp: p?.mrp ?? '',
-                    mfg,
-                    exp,
-                    copies: String(count),
-                };
-            });
-            const unknown = fresh.filter((r) => r.name === '').length;
-
-            setRows(fresh);
-            setFocused(fresh[0]?.key ?? null);
-            setFileNote({
-                ok: true,
-                text:
-                    `${file.name}: ${data.total} labels of ${fresh.length} product(s).` +
-                    (unknown > 0
-                        ? ` ${unknown} code(s) are not on file: type their name and MRP below.`
-                        : ''),
-            });
-        } catch {
-            setFileNote({
-                ok: false,
-                text: 'The file could not be sent. Check the connection and try again.',
-            });
-        } finally {
-            setReading(false);
-        }
-    };
+                onSuccess: () => setSaveNote(null),
+            },
+        );
 
     const problems = rows.map((r) => problem(r, most));
     const total = rows.reduce((sum, r) => sum + (Number(r.copies) || 0), 0);
@@ -435,7 +362,7 @@ export default function AmazonLabels({
             <div className="flex flex-1 flex-col gap-6 p-4 sm:p-6">
                 <PageHeader
                     title="Amazon Labels"
-                    description="One sticker for each bottle sent to Amazon (50 × 25 mm, two side by side on the 100 mm roll): Amazon's barcode with the product name, MRP and dates. Add products from the list, type one in by hand, or upload the label file Amazon gives for a shipment."
+                    description="One sticker for each bottle sent to Amazon (50 × 25 mm, two side by side on the 100 mm roll): Amazon's barcode with the product name, MRP and dates. Add a product from the list, or type one in by hand and save it for next time."
                 />
 
                 <section className="bg-card overflow-hidden rounded-2xl border">
@@ -474,31 +401,6 @@ export default function AmazonLabels({
                                 <Keyboard className="size-4" />
                                 Type one in
                             </Button>
-                            {can.print && (
-                                <>
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={reading}
-                                        onClick={() =>
-                                            fileInput.current?.click()
-                                        }
-                                    >
-                                        <FileUp className="size-4" />
-                                        {reading
-                                            ? 'Reading…'
-                                            : "Upload Amazon's label file"}
-                                    </Button>
-                                    <input
-                                        ref={fileInput}
-                                        id="az-file"
-                                        type="file"
-                                        accept="application/pdf"
-                                        className="hidden"
-                                        onChange={readFile}
-                                    />
-                                </>
-                            )}
                         </div>
                     </div>
 
@@ -541,25 +443,20 @@ export default function AmazonLabels({
                             </p>
                         </div>
 
-                        {fileNote && (
+                        {saveNote && (
                             <p
-                                role="status"
-                                className={cn(
-                                    'text-sm',
-                                    fileNote.ok
-                                        ? 'text-emerald-700 dark:text-emerald-300'
-                                        : 'text-red-700 dark:text-red-300',
-                                )}
+                                role="alert"
+                                className="text-sm text-red-700 dark:text-red-300"
                             >
-                                {fileNote.text}
+                                {saveNote}
                             </p>
                         )}
 
                         {rows.length === 0 ? (
                             <p className="text-muted-foreground bg-muted/40 rounded-xl px-4 py-8 text-center text-sm">
                                 Nothing to print yet. Add a product from the
-                                list, type one in by hand, or upload Amazon's
-                                label file to fill the list with its quantities.
+                                list, or type one in by hand: its code, name,
+                                MRP, dates and the number of labels.
                             </p>
                         ) : (
                             <div className="overflow-x-auto">
@@ -636,6 +533,28 @@ export default function AmazonLabels({
                                                             {problems[i]}
                                                         </p>
                                                     )}
+                                                    {can.manage &&
+                                                        r.code.trim() !== '' &&
+                                                        r.name.trim() !== '' &&
+                                                        Number(r.mrp) > 0 &&
+                                                        !byCode.has(
+                                                            r.code
+                                                                .trim()
+                                                                .toUpperCase(),
+                                                        ) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    keep(r)
+                                                                }
+                                                                className="text-primary mt-1 inline-flex items-center gap-1 text-xs font-medium underline-offset-2 hover:underline"
+                                                            >
+                                                                <Save className="size-3" />
+                                                                Save this
+                                                                product for next
+                                                                time
+                                                            </button>
+                                                        )}
                                                 </td>
                                                 <td className="w-24 p-1">
                                                     <Input

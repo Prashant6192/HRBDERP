@@ -22,8 +22,7 @@ use Throwable;
 /**
  * Amazon Labels: one 50 × 25 mm sticker for each bottle sent to Amazon,
  * carrying Amazon's barcode with the product's name, MRP and dates. The
- * products are kept once; what prints can also be typed in by hand, or
- * counted off the label file Amazon gives for a shipment.
+ * products are kept once; what prints can also be typed in by hand.
  */
 class AmazonLabelController extends Controller
 {
@@ -86,31 +85,6 @@ class AmazonLabelController extends Controller
         } catch (Throwable) {
             return response()->json(['bars' => null]);
         }
-    }
-
-    /**
-     * Amazon's label file for a shipment, counted: each code and how many
-     * stickers of it the file holds.
-     */
-    public function read(Request $request): JsonResponse
-    {
-        abort_unless($this->canPrint($request), 403);
-
-        $request->validate(['file' => ['required', 'file', 'mimes:pdf', 'max:20480']], [
-            'file.mimes' => 'Upload the label PDF exactly as Amazon gave it.',
-            'file.max' => 'A label file can be at most 20 MB.',
-        ]);
-
-        try {
-            $counts = $this->labels->count((string) $request->file('file')->get());
-        } catch (InvalidArgumentException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
-        }
-
-        return response()->json([
-            'codes' => collect($counts)->map(fn (int $count, string $code) => ['code' => $code, 'count' => $count])->values()->all(),
-            'total' => array_sum($counts),
-        ]);
     }
 
     /**

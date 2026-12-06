@@ -8,11 +8,9 @@ use App\Domain\Access\Enums\RoleName;
 use App\Domain\Marketplace\Models\AmazonProduct;
 use App\Domain\Marketplace\Services\AmazonLabelService;
 use App\Models\User;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Inertia\Testing\AssertableInertia as Assert;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
@@ -20,8 +18,7 @@ use Tests\TestCase;
 
 /**
  * Amazon Labels: one 50 × 25 mm sticker a bottle, two to a 100 × 25 mm
- * row, from products on file, lines typed by hand, or Amazon's own label
- * file counted.
+ * row, from products on file or lines typed by hand.
  */
 class AmazonLabelsTest extends TestCase
 {
@@ -117,26 +114,6 @@ class AmazonLabelsTest extends TestCase
     }
 
     #[Test]
-    public function amazons_label_file_is_counted_code_by_code(): void
-    {
-        $stickers = [...array_fill(0, 5, 'X002IKTMQL'), ...array_fill(0, 2, 'X002M9Y28L'), 'X00NEWCOD1'];
-        $html = collect($stickers)->map(fn (string $code) => "<p>{$code}</p><p>Rahat Rooh Ayurvedic Me...axing Scalp Champi Care</p><p>New</p>")->implode('');
-        $file = UploadedFile::fake()->createWithContent('Labels.pdf', Pdf::loadHTML($html)->output());
-
-        $this->actingAs($this->office)->post(route('amazon-labels.read'), ['file' => $file], ['Accept' => 'application/json'])
-            ->assertOk()
-            ->assertJson(['total' => 8, 'codes' => [
-                ['code' => 'X002IKTMQL', 'count' => 5],
-                ['code' => 'X002M9Y28L', 'count' => 2],
-                ['code' => 'X00NEWCOD1', 'count' => 1],
-            ]]);
-
-        $empty = UploadedFile::fake()->createWithContent('Other.pdf', Pdf::loadHTML('<p>No codes here</p>')->output());
-        $this->actingAs($this->office)->post(route('amazon-labels.read'), ['file' => $empty], ['Accept' => 'application/json'])
-            ->assertStatus(422)->assertJsonPath('message', 'No Amazon codes were found in this file. Upload the product label PDF Amazon gives for a shipment.');
-    }
-
-    #[Test]
     public function the_bars_of_a_typed_code_are_given_to_the_screen(): void
     {
         $bars = $this->actingAs($this->office)->getJson(route('amazon-labels.bars', ['code' => 'X00TYPED01']))->assertOk()->json('bars');
@@ -145,7 +122,7 @@ class AmazonLabelsTest extends TestCase
     }
 
     #[Test]
-    public function only_those_who_may_print_can_print_or_read_a_file(): void
+    public function only_those_with_online_order_rights_see_print_or_change_them(): void
     {
         $viewer = User::factory()->create();
 

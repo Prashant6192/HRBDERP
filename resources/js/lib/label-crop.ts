@@ -386,6 +386,94 @@ export async function findSlot(
 }
 
 /**
+ * The tallest stretch of a page with nothing printed across its whole
+ * width, as PDF points from the page's bottom: room to write a line on a
+ * label without making the label any smaller. Null when the page is
+ * turned, or cannot be drawn.
+ */
+export async function findBlankBand(
+    page: PDFPageProxy,
+): Promise<{ bottom: number; top: number } | null> {
+    if (page.rotate % 360 !== 0) {
+        return null;
+    }
+
+    const viewport = page.getViewport({ scale: SCALE });
+    const width = Math.ceil(viewport.width);
+    const height = Math.ceil(viewport.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+
+    if (!context) {
+        return null;
+    }
+
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, width, height);
+
+    try {
+        await page.render({ canvasContext: context, viewport }).promise;
+
+        const { data } = context.getImageData(0, 0, width, height);
+        // The page's own edge is left alone: a printer may not reach it.
+        const edge = Math.round(MARGIN * SCALE);
+        const [from, to] = tallestBlankRun(data, width, height, edge);
+
+        if (to <= from) {
+            return null;
+        }
+
+        const [, y1] = viewport.convertToPdfPoint(0, from);
+        const [, y2] = viewport.convertToPdfPoint(0, to);
+
+        return { bottom: Math.min(y1, y2), top: Math.max(y1, y2) };
+    } catch {
+        return null;
+    } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+    }
+}
+
+/**
+ * The longest run of rows with no ink in them, as [first row, row after
+ * the last], looking only inside `edge` pixels of the picture's border.
+ */
+export function tallestBlankRun(
+    data: Uint8ClampedArray,
+    width: number,
+    height: number,
+    edge: number,
+): [number, number] {
+    let best: [number, number] = [0, 0];
+    let start = -1;
+
+    for (let y = edge; y <= height - edge; y++) {
+        let blank = y < height - edge;
+
+        for (let x = edge; blank && x < width - edge; x++) {
+            blank = luminance(data, (y * width + x) * 4) >= PAPER;
+        }
+
+        if (blank && start < 0) {
+            start = y;
+        }
+
+        if (!blank && start >= 0) {
+            if (y - start > best[1] - best[0]) {
+                best = [start, y];
+            }
+
+            start = -1;
+        }
+    }
+
+    return best;
+}
+
+/**
  * Where a label of the given size goes on a 4×6 page: its scale, whether
  * it is turned a quarter to the left (when wider than tall), and where the
  * turned or upright label's own bottom-left corner lands. `band` keeps

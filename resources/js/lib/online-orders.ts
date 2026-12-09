@@ -220,6 +220,9 @@ export function rememberFullPage(full: boolean): void {
 /** The height, in points, of the band under a label that says what is inside. */
 const STAMP_BAND = 46;
 
+/** The least blank height, in points, a label needs for that line to be written on it. */
+const STAMP_ROOM = 26;
+
 /**
  * A parcel's contents set in the band under its label: as large as fits
  * on one line, else on two, else cut short. Only letters a label printer's
@@ -229,6 +232,7 @@ export function stampLines(
     text: string,
     measure: (text: string, size: number) => number,
     width: number,
+    room = STAMP_BAND,
 ): { text: string[]; size: number } {
     const plain = text
         .replace(/[^\x20-\x7E]+/g, ' ')
@@ -236,12 +240,16 @@ export function stampLines(
         .trim();
 
     for (const size of [15, 13, 11]) {
-        if (measure(plain, size) <= width) {
+        if (size + 6 <= room && measure(plain, size) <= width) {
             return { text: [plain], size };
         }
     }
 
     for (const size of [13, 11, 9.5, 8.5]) {
+        if (2 * size + 8 > room && size !== 8.5) {
+            continue;
+        }
+
         const words = plain.split(' ');
         let first = '';
 
@@ -276,6 +284,9 @@ export function stampLines(
 /** Labels already measured in this tab: file URL and page to the label. */
 const measured = new Map<string, Box | null>();
 
+/** The blank stretch found on each stamped label, by file URL and page. */
+const gaps = new Map<string, { bottom: number; top: number } | null>();
+
 export type PrintOptions = {
     /** Print Meesho and Flipkart pages whole, with the invoice. */
     fullPage?: boolean;
@@ -303,7 +314,9 @@ export async function printPlan(
         !options.fullPage && plan.parts.some((p) => p.crop || slotted(p));
     // Pages printed whole that hold several parcels' labels go once.
     const wholePages = new Set<string>();
-    const lib = cutting ? await import('@/lib/label-pictures') : null;
+    const stamping = !options.fullPage && plan.parts.some((p) => p.stamp);
+    const lib =
+        cutting || stamping ? await import('@/lib/label-pictures') : null;
     const out = await PDFDocument.create();
     const sources = new Map<
         number,
@@ -391,13 +404,52 @@ export async function printPlan(
                     }
                 }
 
+                // A blank stretch of the label to write its contents in,
+                // from the foot of the page: the label then prints at its
+                // own size. Made smaller, a thermal printer smudges the
+                // marketplace's fine print and its square codes.
+                let gap: { bottom: number; top: number } | null = null;
+                const media = source.doc.getPage(index).getMediaBox();
+                const fits =
+                    Math.abs(media.width - crop.LABEL_WIDTH) < 2 &&
+                    Math.abs(media.height - crop.LABEL_HEIGHT) < 2;
+
+                if (!box && part.stamp && bold && fits && lib && stamping) {
+                    const key = `${url}#${index}`;
+
+                    if (!gaps.has(key)) {
+                        let found: { bottom: number; top: number } | null =
+                            null;
+
+                        try {
+                            source.seen ??= await (
+                                await lib.pdfjs()
+                            ).getDocument({
+                                data: new Uint8Array(source.bytes.slice(0)),
+                            }).promise;
+                            const page = await source.seen.getPage(index + 1);
+                            found = await crop.findBlankBand(page);
+                            page.cleanup();
+                        } catch {
+                            found = null;
+                        }
+
+                        gaps.set(
+                            key,
+                            found && found.top - found.bottom >= STAMP_ROOM
+                                ? {
+                                      bottom: found.bottom - media.y,
+                                      top: found.top - media.y,
+                                  }
+                                : null,
+                        );
+                    }
+
+                    gap = gaps.get(key) ?? null;
+                }
+
                 // A whole-page label of another size is scaled onto 4×6.
                 if (!box && (part.fit || part.stamp) && !options.fullPage) {
-                    const media = source.doc.getPage(index).getMediaBox();
-                    const fits =
-                        Math.abs(media.width - crop.LABEL_WIDTH) < 2 &&
-                        Math.abs(media.height - crop.LABEL_HEIGHT) < 2;
-
                     // A label with a line to write under it is always
                     // re-set, to make room for the line.
                     if (!fits || part.stamp) {
@@ -417,10 +469,12 @@ export async function printPlan(
                     );
                     // The product is written in a band under the label.
                     const band =
-                        part.stamp && bold && !options.fullPage
+                        part.stamp && bold && !options.fullPage && !gap
                             ? STAMP_BAND
                             : 0;
-                    const at = crop.placeOnLabel(box, band);
+                    const at = gap
+                        ? { scale: 1, sideways: false, x: 0, y: 0 }
+                        : crop.placeOnLabel(box, band);
                     const sheet = out.addPage([
                         crop.LABEL_WIDTH,
                         crop.LABEL_HEIGHT,
@@ -432,6 +486,32 @@ export async function printPlan(
                         height: (box.top - box.bottom) * at.scale,
                         rotate: degrees(at.sideways ? 90 : 0),
                     });
+
+                    if (gap && part.stamp && bold) {
+                        const room = gap.top - gap.bottom;
+                        const lines = stampLines(
+                            part.stamp,
+                            (text, size) => bold.widthOfTextAtSize(text, size),
+                            crop.LABEL_WIDTH - 16,
+                            Math.min(room, STAMP_BAND),
+                        );
+                        const block =
+                            lines.text.length * lines.size +
+                            (lines.text.length - 1) * 2;
+                        const top = gap.bottom + (room + block) / 2;
+
+                        lines.text.forEach((line, i) =>
+                            sheet.drawText(line, {
+                                x: 8,
+                                y:
+                                    top -
+                                    lines.size * 0.78 -
+                                    i * (lines.size + 2),
+                                size: lines.size,
+                                font: bold,
+                            }),
+                        );
+                    }
 
                     if (band > 0 && part.stamp && bold) {
                         const width = crop.LABEL_WIDTH - 16;

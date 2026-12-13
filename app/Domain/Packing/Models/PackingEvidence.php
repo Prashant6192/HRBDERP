@@ -31,6 +31,12 @@ use Illuminate\Support\Carbon;
  */
 class PackingEvidence extends Model
 {
+    /**
+     * Times are kept to the millisecond: they cut the video and are hashed
+     * into the record of steps, so the stored time must be the true one.
+     */
+    protected $dateFormat = 'Y-m-d H:i:s.v';
+
     protected $table = 'packing_evidence';
 
     protected $fillable = ['session_id', 'camera_id', 'kind', 'disk', 'path', 'mime', 'bytes', 'sha256', 'started_at', 'ended_at', 'duration_ms', 'gaps', 'meta', 'verified_at', 'purged_at'];

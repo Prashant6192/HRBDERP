@@ -60,6 +60,12 @@ use Illuminate\Support\Carbon;
  */
 class PackingSession extends Model
 {
+    /**
+     * Times are kept to the millisecond: they cut the video and are hashed
+     * into the record of steps, so the stored time must be the true one.
+     */
+    protected $dateFormat = 'Y-m-d H:i:s.v';
+
     protected $fillable = [
         'uuid', 'shipment_id', 'station_id', 'packer_id', 'warehouse_id', 'marketplace_id', 'order_number', 'awb', 'opened_with',
         'state', 'evidence_status', 'verification', 'ai_status', 'ai_confidence', 'ai_result',

@@ -264,7 +264,7 @@ class PackingSessionTest extends PackingTestCase
         // The cameras' files are still to come.
         $this->assertSame(EvidenceStatus::Awaiting, $session->evidence_status);
         $this->assertSame(Verification::Pending, $session->verification);
-        $this->assertSame('sealed', $session->events()->orderByDesc('seq')->value('type'));
+        $this->assertSame('sealed', $session->events()->reorder('seq', 'desc')->value('type'));
 
         // Scanned again, nothing more happens.
         $this->seal($session, 'VL0000000000001')->assertOk()->assertJson(['result' => 'already']);

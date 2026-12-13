@@ -25,6 +25,12 @@ use LogicException;
  */
 class PackingOverride extends Model
 {
+    /**
+     * Times are kept to the millisecond: they cut the video and are hashed
+     * into the record of steps, so the stored time must be the true one.
+     */
+    protected $dateFormat = 'Y-m-d H:i:s.v';
+
     public const UPDATED_AT = null;
 
     protected $fillable = ['shipment_id', 'session_id', 'user_id', 'reason', 'missing', 'created_at'];

@@ -217,8 +217,10 @@ final class AgentService
     /** Changes when a camera or table is changed: the service then fetches its setup again. */
     public function configVersion(PackingAgent $agent): string
     {
-        $stations = $agent->stations()->get(['id', 'updated_at']);
-        $cameras = PackingCamera::query()->whereIn('station_id', $stations->modelKeys())->get(['id', 'updated_at']);
+        // In id order: an updated row moves in the table, and the version
+        // must not change because a camera's health was written.
+        $stations = $agent->stations()->orderBy('id')->get(['packing_stations.id', 'packing_stations.updated_at']);
+        $cameras = PackingCamera::query()->whereIn('station_id', $stations->modelKeys())->orderBy('id')->get(['id', 'updated_at']);
 
         return sha1($stations->map(fn ($s) => $s->id.'@'.$s->updated_at)->implode(',').'|'.$cameras->map(fn ($c) => $c->id.'@'.$c->updated_at)->implode(','));
     }

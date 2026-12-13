@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+packing-data/
+packing-agent.yaml
+.pytest_cache/

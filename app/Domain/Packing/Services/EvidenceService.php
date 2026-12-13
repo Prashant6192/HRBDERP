@@ -195,6 +195,11 @@ final class EvidenceService
     {
         $this->assertAgentRecords($agent, $session, null);
 
+        // A file still arriving would land after the verdict: finish it first.
+        if (PackingUpload::query()->where('session_id', $session->id)->where('status', 'receiving')->exists()) {
+            throw new PackingException('A file for this packing is still being uploaded. Finish it, then close the packing.');
+        }
+
         return DB::transaction(function () use ($agent, $session, $problems): PackingSession {
             $session = PackingSession::query()->lockForUpdate()->with(['station.activeCameras', 'evidence'])->findOrFail($session->id);
 

@@ -1,0 +1,25 @@
+[Unit]
+Description=HRBD ERP packing recording service
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+Type=simple
+User=packing
+Group=packing
+WorkingDirectory=/opt/packing-agent
+Environment=PACKING_AGENT_CONFIG=/etc/packing-agent/packing-agent.yaml
+ExecStart=/opt/packing-agent/.venv/bin/python -m packing_agent
+Restart=always
+RestartSec=5
+# ffmpeg closes its current segment on SIGTERM; give it time.
+TimeoutStopSec=30
+KillMode=mixed
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/packing-agent /var/log/packing-agent
+
+[Install]
+WantedBy=multi-user.target

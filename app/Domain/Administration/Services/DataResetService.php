@@ -270,6 +270,24 @@ class DataResetService
                 }
             }
 
+            // Packing records refuse row-by-row deletion (their steps are
+            // append-only); clearing online orders empties them whole.
+            if (in_array('online_orders', $resolved, true)) {
+                $rows = (int) DB::table('packing_sessions')->count();
+
+                if (DB::getDriverName() === 'pgsql') {
+                    DB::statement('TRUNCATE TABLE packing_session_events, packing_overrides, packing_evidence, packing_uploads, packing_sessions');
+                } else {
+                    foreach (['packing_session_events', 'packing_overrides', 'packing_evidence', 'packing_uploads', 'packing_sessions'] as $packingTable) {
+                        DB::table($packingTable)->delete();
+                    }
+                }
+
+                if ($rows > 0) {
+                    $cleared['packing_sessions'] = $rows;
+                }
+            }
+
             foreach (self::ORDER as [$table, $scope]) {
                 if (! in_array($scope, $resolved, true)) {
                     continue;

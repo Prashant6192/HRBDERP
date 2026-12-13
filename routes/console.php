@@ -11,3 +11,6 @@ Artisan::command('inspire', function () {
 // If something stays pending too long, tell the people responsible; if it
 // stays longer, tell their seniors. Once per level, never twice.
 Schedule::command('erp:escalate')->hourly()->withoutOverlapping();
+
+// Packings left open, evidence that never came, evidence past its keeping time.
+Schedule::command('packing:tidy')->everyFifteenMinutes()->withoutOverlapping();

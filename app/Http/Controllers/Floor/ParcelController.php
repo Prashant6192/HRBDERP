@@ -20,6 +20,13 @@ use App\Domain\Marketplace\Support\Cutoff;
 use App\Domain\Marketplace\Support\PackCheck;
 use App\Domain\MasterData\Models\Item;
 use App\Domain\MasterData\Models\Product;
+use App\Domain\Packing\Exceptions\PackingException;
+use App\Domain\Packing\Models\PackingCamera;
+use App\Domain\Packing\Models\PackingSession;
+use App\Domain\Packing\Models\PackingStation;
+use App\Domain\Packing\Services\PackingEventLog;
+use App\Domain\Packing\Services\PackingGate;
+use App\Domain\Packing\Services\PackingSessionService;
 use App\Domain\Warehousing\Enums\WarehouseType;
 use App\Domain\Warehousing\Models\Warehouse;
 use App\Http\Controllers\Controller;
@@ -31,6 +38,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -51,6 +59,8 @@ class ParcelController extends Controller
         private readonly OnlineOrderAccess $access,
         private readonly ArtworkService $artworks,
         private readonly ScanInService $scanIn,
+        private readonly PackingSessionService $packing,
+        private readonly PackingEventLog $packingLog,
     ) {}
 
     /**
@@ -143,6 +153,27 @@ class ParcelController extends Controller
             'can_cancel' => $user->can('marketplace.pack') || $user->can('marketplace.print') || $user->can('marketplace.manage'),
             // A product whose barcode will not scan can be passed by eye by whoever runs the dispatch.
             'can_pass_by_eye' => $user->can('marketplace.print') || $user->can('marketplace.manage'),
+            // The camera tables in these stores; the screen remembers which one it stands at.
+            'stations' => PackingStation::query()
+                ->whereIn('warehouse_id', $stores->modelKeys())
+                ->where('is_active', true)
+                ->with(['activeCameras', 'agent'])
+                ->orderBy('name')
+                ->get()
+                ->map(fn (PackingStation $st) => [
+                    'id' => $st->id,
+                    'code' => $st->code,
+                    'name' => $st->name,
+                    'warehouse_id' => $st->warehouse_id,
+                    'require_evidence' => $st->require_evidence,
+                    'weight_check' => $st->weight_check,
+                    'records' => $st->records(),
+                    'cameras' => $st->activeCameras->map(fn (PackingCamera $c) => ['id' => $c->id, 'name' => $c->name, 'health' => $c->currentHealth()->value])->values()->all(),
+                ])
+                ->values()
+                ->all(),
+            // Stores where a parcel cannot leave without camera evidence.
+            'guarded_stores' => PackingStation::query()->whereIn('warehouse_id', $stores->modelKeys())->where('is_active', true)->where('require_evidence', true)->pluck('warehouse_id')->unique()->values()->all(),
         ]);
     }
 
@@ -201,6 +232,9 @@ class ParcelController extends Controller
             // Products passed by eye because their barcode is not on file or would not scan.
             'by_eye' => ['nullable', 'array', 'max:20'],
             'by_eye.*' => ['string', 'max:255'],
+            // At a camera table: the packing this label scan seals.
+            'session' => ['nullable', 'string', 'max:64'],
+            'weight_grams' => ['nullable', 'integer', 'min:1', 'max:100000'],
         ]);
 
         $shipment = $this->orders->findByCode($data['code']);
@@ -220,8 +254,37 @@ class ParcelController extends Controller
             ], 403);
         }
 
+        $session = null;
+
+        if (filled($data['session'] ?? null)) {
+            $session = PackingSession::query()->where('uuid', $data['session'])->first();
+
+            if ($session === null || $session->shipment_id !== $shipment->id || $session->packer_id !== $user->id) {
+                return response()->json(['ok' => false, 'message' => 'This packing was not started on this screen. Scan the label again to start it.', 'shipment' => $this->describe($shipment)], 422);
+            }
+        }
+
         try {
-            ['result' => $result, 'shipment' => $scanned] = $this->orders->scanOut($shipment, $user, ($data['by_eye'] ?? []) === [] ? null : mb_substr('Checked by eye, not by barcode: '.implode(', ', $data['by_eye']), 0, 255));
+            // The seal and the stock leaving go together, or neither does.
+            ['result' => $result, 'shipment' => $scanned] = DB::transaction(function () use ($shipment, $user, $data, $session): array {
+                $out = $this->orders->scanOut($shipment, $user, ($data['by_eye'] ?? []) === [] ? null : mb_substr('Checked by eye, not by barcode: '.implode(', ', $data['by_eye']), 0, 255));
+
+                if ($session !== null && $out['result'] === 'scanned') {
+                    $this->packing->seal($session, $data['code'], $user, $data['weight_grams'] ?? null);
+                }
+
+                return $out;
+            });
+        } catch (PackingException $e) {
+            if ($session !== null) {
+                $this->packingLog->append($session, 'seal_refused', ['reason' => $e->getMessage()], $user->id, code: $data['code']);
+            }
+
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+                'shipment' => $this->describe($shipment->refresh()),
+            ], 422);
         } catch (OnlineOrderException $e) {
             return response()->json([
                 'ok' => false,
@@ -315,6 +378,8 @@ class ParcelController extends Controller
             'parcels' => $packed->map(fn (Shipment $s) => OnlineOrderPresenter::shipment($s))->all(),
             'sheets' => $sheets,
             'just_made' => $request->integer('sheet') ?: null,
+            // Parcels without verified packing proof (in stores that require it) stay back.
+            'held' => (object) app(PackingGate::class)->blocked($packed),
         ]);
     }
 

@@ -6,6 +6,7 @@ import {
     ChevronRight,
     OctagonX,
     PackageCheck,
+    Video,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Scanner } from '@/components/floor/scanner';
@@ -21,6 +22,7 @@ import {
     type Parcel,
 } from '@/lib/online-orders';
 import { LINE_FORMATS } from '@/lib/barcode';
+import { savedStation, saveStation } from '@/lib/packing';
 import { cn } from '@/lib/utils';
 import { pack as packPage } from '@/routes/floor';
 import {
@@ -28,6 +30,13 @@ import {
     open as openRoute,
     scan as scanRoute,
 } from '@/routes/floor/pack';
+import {
+    abandon as abandonSession,
+    byEye as byEyeRoute,
+    scan as sessionScan,
+    start as startSession,
+} from '@/routes/floor/pack/sessions';
+import { status as stationStatus } from '@/routes/floor/pack/stations';
 
 type Result = 'scanned' | 'already' | 'dispatched' | 'stop';
 
@@ -53,6 +62,36 @@ type Open = {
 
 /** The last thing the scanner said about the open parcel. */
 type Flash = { tone: 'ok' | 'bad' | 'wait'; title: string; text: string };
+
+/** A camera table this screen can stand at. */
+type Station = {
+    id: number;
+    code: string;
+    name: string;
+    warehouse_id: number;
+    require_evidence: boolean;
+    weight_check: boolean;
+    records: boolean;
+    cameras: { id: number; name: string; health: string }[];
+};
+
+type StationLight = {
+    agent_online: boolean;
+    records: boolean;
+    cameras: { id: number; name: string; health: string; label: string }[];
+    down: string[];
+    blocks: boolean;
+};
+
+/**
+ * The camera record of the open parcel: started when its label is scanned,
+ * told of every scan in order, sealed by the label scan that packs it.
+ */
+type Session = {
+    parcelId: number;
+    uuid: Promise<string | null>;
+    expectedGrams: number | null;
+};
 
 type Counts = {
     to_scan: number;
@@ -109,6 +148,8 @@ export default function ScanParcels({
     no_barcode,
     parcels,
     barcodes,
+    stations = [],
+    guarded_stores = [],
 }: {
     date: string;
     is_today: boolean;
@@ -123,11 +164,73 @@ export default function ScanParcels({
     parcels: Parcel[];
     /** Barcode or product code (upper case) => the product's name. */
     barcodes: Record<string, string>;
+    /** Camera tables in the stores this person packs for. */
+    stations?: Station[];
+    /** Stores whose parcels cannot leave without camera evidence. */
+    guarded_stores?: number[];
 }) {
     const [busy, setBusy] = useState(false);
     const [outcome, setOutcome] = useState<Outcome | null>(null);
     const [recent, setRecent] = useState<Parcel[]>(mine);
     const [n, setN] = useState<Counts>(counts);
+
+    // The camera table this computer stands at, remembered in the browser.
+    const [stationId, setStationId] = useState<number | null>(() => {
+        const saved = savedStation();
+
+        return stations.some((st) => st.id === saved) ? saved : null;
+    });
+    const station = stations.find((st) => st.id === stationId) ?? null;
+    const stationRef = useRef<Station | null>(station);
+    const [light, setLight] = useState<StationLight | null>(null);
+    const session = useRef<Session | null>(null);
+    // Calls about the open parcel go to the server one after another, so
+    // the record keeps the order the packer scanned in.
+    const chain = useRef<Promise<unknown>>(Promise.resolve());
+    const [grams, setGrams] = useState('');
+    const gramsRef = useRef('');
+
+    useEffect(() => {
+        stationRef.current = station;
+        gramsRef.current = grams;
+    }, [station, grams]);
+
+    const chooseStation = (id: number | null) => {
+        saveStation(id);
+        setStationId(id);
+        setLight(null);
+    };
+
+    // The table's camera light: green while it records, red when it does not.
+    useEffect(() => {
+        if (!station) {
+            return;
+        }
+
+        let alive = true;
+        const look = async () => {
+            try {
+                const r = await fetch(stationStatus(station.id).url, {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                });
+
+                if (alive && r.ok) {
+                    setLight((await r.json()) as StationLight);
+                }
+            } catch {
+                // Keep the last light; the next look may get through.
+            }
+        };
+
+        void look();
+        const t = window.setInterval(() => void look(), 10_000);
+
+        return () => {
+            alive = false;
+            window.clearInterval(t);
+        };
+    }, [station]);
 
     const goTo = (day: string) =>
         router.get(packPage().url, { date: day }, { preserveScroll: true });
@@ -182,13 +285,115 @@ export default function ScanParcels({
         setOpen(next);
     };
 
+    /** Queue a call about the open parcel's camera record, in scan order. */
+    const report = useCallback(
+        (link: Session | null, send: (uuid: string) => Promise<void>) => {
+            if (!link) {
+                return;
+            }
+
+            chain.current = chain.current
+                .then(async () => {
+                    const uuid = await link.uuid;
+
+                    if (uuid) {
+                        await send(uuid);
+                    }
+                })
+                .catch(() => undefined);
+        },
+        [],
+    );
+
+    /**
+     * At a camera table, a label scan starts the parcel's recording. If the
+     * table refuses (camera down, someone else packing it) the parcel
+     * closes again and the screen says why.
+     */
+    const begin = useCallback((parcel: Parcel, code: string) => {
+        const st = stationRef.current;
+        setGrams('');
+
+        if (!st) {
+            session.current = null;
+
+            return;
+        }
+
+        const link: Session = {
+            parcelId: parcel.id,
+            uuid: Promise.resolve(null),
+            expectedGrams: null,
+        };
+        link.uuid = (async () => {
+            const refuse = (text: string) => {
+                if (live.current?.parcel.id === parcel.id) {
+                    live.current = null;
+                    setOpen(null);
+                    setFlash(null);
+                }
+
+                if (session.current === link) {
+                    session.current = null;
+                }
+
+                signal(false);
+                setNote({ tone: 'bad', title: 'Not started', text });
+            };
+
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    const { ok, data } = await postJson<{
+                        ok: boolean;
+                        session?: string;
+                        message?: string;
+                        cameras_down?: string[];
+                        expected_weight_grams?: number | null;
+                    }>(startSession().url, { code, station_id: st.id });
+
+                    if (ok && data.ok && data.session) {
+                        link.expectedGrams = data.expected_weight_grams ?? null;
+
+                        return data.session;
+                    }
+
+                    refuse(
+                        data.message ??
+                            'The packing table did not start. Scan the label again.',
+                    );
+
+                    return null;
+                } catch {
+                    await new Promise((r) =>
+                        window.setTimeout(r, 1000 * (attempt + 1)),
+                    );
+                }
+            }
+
+            refuse(
+                'No connection: the camera recording did not start. Scan the label again when the connection is back.',
+            );
+
+            return null;
+        })();
+        session.current = link;
+    }, []);
+
     /**
      * Enter packs the parcel. The screen says so at once and is ready for
      * the next label; the save goes to the server behind it, tried again
      * if the connection drops. A parcel that could not be saved is listed
      * in red and can be scanned again.
      */
-    const finish = useCallback((done: Open) => {
+    const finish = useCallback((done: Open, label?: string) => {
+        // At a camera table this is the seal: the label scanned on the
+        // closed packet, after every product call has reached the server.
+        const link =
+            session.current?.parcelId === done.parcel.id
+                ? session.current
+                : null;
+        session.current = null;
+        const weight = gramsRef.current.trim();
         const parcel: Parcel = {
             ...done.parcel,
             status: 'packed',
@@ -203,8 +408,8 @@ export default function ScanParcels({
         signal(true);
         setNote({
             tone: 'ok',
-            title: 'Packed',
-            text: `${ref} is on the ${courierName(parcel.courier)} pile. Scan the next label.`,
+            title: link ? 'Sealed and recorded' : 'Packed',
+            text: `${ref} is on the ${courierName(parcel.courier)} pile.${link ? ' Its video and photos are saved with the order.' : ''} Scan the next label.`,
         });
         setRecent((r) => [parcel, ...r].slice(0, 15));
         setN((c) => ({
@@ -230,16 +435,37 @@ export default function ScanParcels({
 
         const save = async (attempt: number): Promise<void> => {
             try {
+                let camera: Record<string, unknown> = {};
+
+                if (link) {
+                    await chain.current;
+                    const uuid = await link.uuid;
+
+                    if (!uuid) {
+                        undo(
+                            'The camera recording never started, so it is not packed. Scan its label again.',
+                        );
+
+                        return;
+                    }
+
+                    camera = {
+                        session: uuid,
+                        weight_grams: weight === '' ? null : Number(weight),
+                    };
+                }
+
                 const { ok, data } = await postJson<{
                     ok: boolean;
                     result?: 'scanned' | 'already' | 'dispatched';
                     message: string;
                     shipment?: Parcel;
                 }>(scanRoute().url, {
-                    code: done.code,
+                    code: link && label ? label : done.code,
                     by_eye: done.rows
                         .filter((r) => done.eye.includes(r.item_id))
                         .map((r) => r.full_name),
+                    ...camera,
                 });
 
                 if (ok && data.ok) {
@@ -304,7 +530,9 @@ export default function ScanParcels({
                 setFlash({
                     tone: 'ok',
                     title: 'Everything is in',
-                    text: 'Close the packet and press Enter to mark it packed.',
+                    text: stationRef.current
+                        ? 'Close and seal the packet, then scan its shipping label to finish.'
+                        : 'Close the packet and press Enter to mark it packed.',
                 });
 
                 return;
@@ -324,6 +552,75 @@ export default function ScanParcels({
     const onProduct = useCallback(
         (now: Open, code: string) => {
             const scanned = code.trim().toUpperCase();
+            const isLabel = [
+                now.code,
+                now.parcel.awb,
+                now.parcel.alt_code,
+                now.parcel.order_number,
+            ]
+                .filter(Boolean)
+                .some((c) => String(c).toUpperCase() === scanned);
+
+            if (stationRef.current && session.current) {
+                const allIn = now.rows.every(
+                    (r) => (now.done[r.item_id] ?? 0) >= r.pieces,
+                );
+
+                // The shipping label on the sealed packet finishes it.
+                if (isLabel && allIn) {
+                    const expected = session.current.expectedGrams;
+
+                    if (
+                        stationRef.current.weight_check &&
+                        expected &&
+                        gramsRef.current.trim() === ''
+                    ) {
+                        signal(false);
+                        setFlash({
+                            tone: 'bad',
+                            title: 'Weigh it first',
+                            text: 'Put the parcel on the scale, type the grams and press Enter, then scan the label again.',
+                        });
+
+                        return;
+                    }
+
+                    finish(now, code);
+
+                    return;
+                }
+
+                if (!isLabel) {
+                    // Every product scan is checked again on the server and
+                    // kept in the parcel's record, the wrong ones too.
+                    const link = session.current;
+                    report(link, async (uuid) => {
+                        const { ok, data } = await postJson<{
+                            ok: boolean;
+                            result?: string;
+                            message?: string;
+                        }>(sessionScan(uuid).url, { code });
+
+                        if (
+                            ok &&
+                            data.ok &&
+                            (data.result === 'wrong' ||
+                                data.result === 'excess') &&
+                            live.current?.parcel.id === link.parcelId
+                        ) {
+                            signal(false);
+                            setFlash({
+                                tone: 'bad',
+                                title:
+                                    data.result === 'wrong'
+                                        ? 'Wrong product'
+                                        : 'One too many',
+                                text: data.message ?? '',
+                            });
+                        }
+                    });
+                }
+            }
             const row =
                 now.rows.find(
                     (r) =>
@@ -344,7 +641,9 @@ export default function ScanParcels({
                 setFlash({
                     tone: 'ok',
                     title: 'Everything is in',
-                    text: 'Nothing more goes in this parcel. Press Enter to mark it packed.',
+                    text: stationRef.current
+                        ? 'Nothing more goes in this parcel. Seal it, then scan its shipping label.'
+                        : 'Nothing more goes in this parcel. Press Enter to mark it packed.',
                 });
 
                 return;
@@ -362,20 +661,13 @@ export default function ScanParcels({
             }
 
             // The label itself, scanned again: nothing wrong, nothing to count.
-            if (
-                [
-                    now.code,
-                    now.parcel.awb,
-                    now.parcel.alt_code,
-                    now.parcel.order_number,
-                ]
-                    .filter(Boolean)
-                    .some((c) => String(c).toUpperCase() === scanned)
-            ) {
+            if (isLabel) {
                 setFlash({
                     tone: 'wait',
                     title: 'That is the label',
-                    text: 'Now scan the barcode on each product.',
+                    text: stationRef.current
+                        ? 'Scan every product first; the label scan at the end seals the parcel.'
+                        : 'Now scan the barcode on each product.',
                 });
 
                 return;
@@ -402,7 +694,7 @@ export default function ScanParcels({
                 text: `You scanned ${other}. Take it out and scan the product shown.`,
             });
         },
-        [prove, barcodes],
+        [prove, barcodes, finish, report],
     );
 
     const onCode = useCallback(
@@ -426,6 +718,7 @@ export default function ScanParcels({
                     done: {},
                     eye: [],
                 });
+                begin(known, code);
                 setOutcome(null);
                 setFlash(null);
                 setNote(null);
@@ -471,6 +764,7 @@ export default function ScanParcels({
                         done: {},
                         eye: [],
                     });
+                    begin(data.shipment, code);
                     setOutcome(null);
                     setFlash(null);
                     setNote(null);
@@ -513,7 +807,30 @@ export default function ScanParcels({
                 setBusy(false);
             }
         },
-        [onProduct, barcodes],
+        [onProduct, barcodes, begin],
+    );
+
+    /** Tell the camera record which products were checked by eye. */
+    const passByEye = useCallback(
+        (itemIds: number[]) => {
+            const link = session.current;
+            report(link, async (uuid) => {
+                const { ok, data } = await postJson<{
+                    ok: boolean;
+                    message?: string;
+                }>(byEyeRoute(uuid).url, { item_ids: itemIds });
+
+                if (!ok || !data.ok) {
+                    signal(false);
+                    setFlash({
+                        tone: 'bad',
+                        title: 'Not passed',
+                        text: data.message ?? 'Scan the product instead.',
+                    });
+                }
+            });
+        },
+        [report],
     );
 
     /**
@@ -531,8 +848,21 @@ export default function ScanParcels({
             (r) => (now.done[r.item_id] ?? 0) < r.pieces,
         );
 
-        // Every product scanned: Enter is the Packed button.
+        const atTable = stationRef.current !== null && session.current !== null;
+
+        // Every product scanned: Enter is the Packed button. At a camera
+        // table the label scan on the sealed packet finishes it instead.
         if (left.length === 0) {
+            if (atTable) {
+                setFlash({
+                    tone: 'wait',
+                    title: 'Scan the shipping label',
+                    text: 'Seal the packet, then scan its shipping label: that finishes it and takes the sealed photo.',
+                });
+
+                return;
+            }
+
             finish(now);
 
             return;
@@ -557,10 +887,30 @@ export default function ScanParcels({
             eye: [...new Set([...now.eye, ...left.map((r) => r.item_id)])],
         };
         show(next);
+
+        if (atTable) {
+            passByEye(left.map((r) => r.item_id));
+            signal(true);
+            setFlash({
+                tone: 'ok',
+                title: 'Everything is in',
+                text: 'Close and seal the packet, then scan its shipping label to finish.',
+            });
+
+            return;
+        }
+
         finish(next);
-    }, [finish]);
+    }, [finish, passByEye]);
 
     const putAside = () => {
+        const link = session.current;
+        session.current = null;
+        report(link, async (uuid) => {
+            await postJson(abandonSession(uuid).url, {
+                reason: 'Put aside at the table',
+            });
+        });
         show(null);
         setFlash(null);
     };
@@ -639,10 +989,9 @@ export default function ScanParcels({
                     <div>
                         <h1 className="text-lg font-semibold">Scan parcels</h1>
                         <p className="text-muted-foreground text-sm">
-                            Scan the label: the screen shows what goes in. Scan
-                            each product as it goes in. When all are in, press
-                            Enter: the parcel is packed and the screen waits for
-                            the next label.
+                            {station
+                                ? 'Scan the label: the camera starts recording this order. Scan each product as it goes in. When all are in, seal the packet and scan its shipping label: that packs it.'
+                                : 'Scan the label: the screen shows what goes in. Scan each product as it goes in. When all are in, press Enter: the parcel is packed and the screen waits for the next label.'}
                         </p>
                     </div>
 
@@ -723,6 +1072,71 @@ export default function ScanParcels({
                                 office to add the barcode on the product&rsquo;s
                                 page.
                             </p>
+                        </div>
+                    )}
+
+                    {stations.length > 0 && (
+                        <div
+                            className={cn(
+                                'bg-card space-y-2 rounded-2xl border p-3',
+                                station &&
+                                    light &&
+                                    (light.blocks || !light.agent_online) &&
+                                    'border-2 border-red-600',
+                            )}
+                        >
+                            <label className="flex items-center gap-2 text-sm font-semibold">
+                                <Video className="size-4" />
+                                Packing table
+                                <select
+                                    className="border-input bg-background ml-auto h-9 rounded-md border px-2 text-sm font-normal"
+                                    value={stationId ?? ''}
+                                    disabled={open !== null}
+                                    onChange={(e) =>
+                                        chooseStation(
+                                            e.target.value
+                                                ? Number(e.target.value)
+                                                : null,
+                                        )
+                                    }
+                                >
+                                    <option value="">No camera table</option>
+                                    {stations.map((st) => (
+                                        <option key={st.id} value={st.id}>
+                                            {st.name} ({st.code})
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            {station && (
+                                <p
+                                    className={cn(
+                                        'text-xs font-semibold',
+                                        !light
+                                            ? 'text-muted-foreground'
+                                            : light.blocks ||
+                                                !light.agent_online
+                                              ? 'text-red-700 dark:text-red-300'
+                                              : light.down.length > 0
+                                                ? 'text-amber-700 dark:text-amber-300'
+                                                : 'text-emerald-700 dark:text-emerald-300',
+                                    )}
+                                >
+                                    {!light
+                                        ? 'Checking the camera…'
+                                        : !light.agent_online
+                                          ? 'Recorder not connected: packing here is not recorded. Tell the supervisor.'
+                                          : light.down.length > 0
+                                            ? `Camera down: ${light.down.join(', ')}.${light.blocks ? ' Packing is stopped until it is back.' : ''}`
+                                            : `Camera recording (${light.cameras.map((c) => c.name).join(', ')}). Scan the label to start.`}
+                                </p>
+                            )}
+                            {!station && guarded_stores.length > 0 && (
+                                <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                    Choose your table: parcels packed without
+                                    the camera cannot be handed to the courier.
+                                </p>
+                            )}
                         </div>
                     )}
 
@@ -807,10 +1221,14 @@ export default function ScanParcels({
                                     'border-solid border-emerald-600 bg-emerald-500/10',
                                 note?.tone === 'wait' &&
                                     'border-solid border-amber-500 bg-amber-400/15',
+                                note?.tone === 'bad' &&
+                                    'border-solid border-red-600 bg-red-500/15',
                             )}
                         >
                             {note?.tone === 'ok' ? (
                                 <CheckCircle2 className="size-14 text-emerald-600" />
+                            ) : note?.tone === 'bad' ? (
+                                <OctagonX className="size-14 text-red-600" />
                             ) : (
                                 <PackageCheck className="size-14" />
                             )}
@@ -819,6 +1237,8 @@ export default function ScanParcels({
                                     'text-foreground text-3xl font-bold',
                                     note?.tone === 'ok' &&
                                         'text-emerald-700 dark:text-emerald-300',
+                                    note?.tone === 'bad' &&
+                                        'text-red-700 dark:text-red-300',
                                 )}
                             >
                                 {note?.title ??
@@ -842,10 +1262,16 @@ export default function ScanParcels({
                             flash={flash}
                             busy={busy}
                             canPassByEye={can_pass_by_eye}
-                            onPassByEye={(row) =>
-                                live.current &&
-                                prove(live.current, row, row.pieces, true)
-                            }
+                            onPassByEye={(row) => {
+                                if (live.current) {
+                                    prove(live.current, row, row.pieces, true);
+                                    passByEye([row.item_id]);
+                                }
+                            }}
+                            atTable={station !== null}
+                            weighs={station?.weight_check ?? false}
+                            grams={grams}
+                            onGrams={setGrams}
                             onEnter={onEnter}
                             onPutAside={putAside}
                         />
@@ -1057,6 +1483,10 @@ function PackStage({
     onPassByEye,
     onEnter,
     onPutAside,
+    atTable,
+    weighs,
+    grams,
+    onGrams,
 }: {
     open: Open;
     flash: Flash | null;
@@ -1065,6 +1495,10 @@ function PackStage({
     onPassByEye: (row: PackCheckRow) => void;
     onEnter: () => void;
     onPutAside: () => void;
+    atTable: boolean;
+    weighs: boolean;
+    grams: string;
+    onGrams: (grams: string) => void;
 }) {
     const { parcel, rows, done } = open;
     const left = rows.filter((r) => (done[r.item_id] ?? 0) < r.pieces);
@@ -1277,7 +1711,40 @@ function PackStage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
-                {left.length === 0 && (
+                {atTable && (
+                    <span className="flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white">
+                        <Video className="size-3.5" /> REC
+                    </span>
+                )}
+                {atTable && weighs && (
+                    <label className="flex items-center gap-2 text-sm font-semibold">
+                        Weight
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            className="h-12 w-28 text-lg"
+                            value={grams}
+                            onChange={(e) => onGrams(e.target.value)}
+                            onKeyDown={(e) => {
+                                // Enter leaves the box so the scanner gets
+                                // the label scan, not this field.
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.blur();
+                                }
+                            }}
+                            placeholder="grams"
+                        />
+                    </label>
+                )}
+                {left.length === 0 && atTable && (
+                    <p className="rounded-xl bg-emerald-600 px-4 py-3 text-lg font-bold text-white">
+                        Seal it, then scan the shipping label
+                    </p>
+                )}
+                {left.length === 0 && !atTable && (
                     <Button
                         type="button"
                         size="lg"
@@ -1308,8 +1775,9 @@ function PackStage({
                     Put this parcel aside (Esc)
                 </Button>
                 <p className="text-muted-foreground ml-auto text-xs">
-                    Nothing is packed until every product is in and you press
-                    Enter.
+                    {atTable
+                        ? 'The camera is recording this parcel. It is packed when every product is in and its label is scanned on the sealed packet.'
+                        : 'Nothing is packed until every product is in and you press Enter.'}
                 </p>
             </div>
         </section>

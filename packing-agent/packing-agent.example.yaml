@@ -1,0 +1,39 @@
+# Settings for the packing recording service on the warehouse PC.
+# Cameras and packing tables are NOT set here: they are set up in the ERP
+# (Packing > Setup) and fetched from it.
+
+# The ERP's address. Must be https.
+erp_url: https://erp.rahatrooh.com
+
+# The service's key, shown once in the ERP when the service is created (or its
+# key is replaced). Keep it out of this file: put it in the PACKING_AGENT_KEY
+# environment variable or in a file only the service account can read.
+agent_key_file: /etc/packing-agent/key # Windows: C:\ProgramData\PackingAgent\key.txt
+
+# Rolling recording, cut clips waiting to be sent, and the service's database.
+# Plan ~4 GB per camera per 12 hours at 1080p H.264 (see docs/packing-verification/HARDWARE.md).
+data_dir: /var/lib/packing-agent # Windows: D:\PackingAgent
+
+ffmpeg: ffmpeg # or a full path, e.g. C:\ffmpeg\bin\ffmpeg.exe
+ffprobe: ffprobe
+
+# true, false, or the path of a CA bundle if your network inspects HTTPS.
+verify_tls: true
+
+# How long to wait for a camera before treating it as down (microseconds).
+rtsp_timeout_us: 10000000
+
+# EZVIZ Open Platform region, only for cameras set to "EZVIZ cloud".
+# India/Europe/Global accounts: https://open.ezvizlife.com ; China: https://open.ys7.com
+ezviz_api_base: https://open.ezvizlife.com
+
+log_level: INFO
+log_file: /var/log/packing-agent/agent.log
+
+vision:
+    enabled: true # runs only for tables with the visual check switched on in the ERP
+    model_path: null # trained YOLO weights (.pt); without it, no counting on camera
+    sample_every_ms: 500
+    min_confidence: 0.80 # keep equal to (or above) the ERP's PACKING_AI_MIN_CONFIDENCE
+    reference_min_score: 0.25
+    collect_dataset: false # save a frame per product scan for training

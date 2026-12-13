@@ -13,6 +13,7 @@ import { courierName, describeParcel, type Parcel } from '@/lib/online-orders';
 import { cn } from '@/lib/utils';
 import { handover, pack } from '@/routes/floor';
 import { store as storeHandover } from '@/routes/floor/handover';
+import { index as evidenceIndex } from '@/routes/packing/evidence';
 
 type Sheet = {
     id: number;
@@ -25,18 +26,23 @@ type Sheet = {
     pdf: string;
 };
 
+const NOTHING_HELD: Record<number, string> = {};
+
 export default function CourierHandover({
     stores,
     store,
     parcels,
     sheets,
     just_made,
+    held = NOTHING_HELD,
 }: {
     stores: { value: string; label: string }[];
     store: number | null;
     parcels: Parcel[];
     sheets: Sheet[];
     just_made: number | null;
+    /** Parcel id => why it may not go yet (no verified packing proof). */
+    held?: Record<number, string>;
 }) {
     const couriers = useMemo(() => {
         const map = new Map<string, Parcel[]>();
@@ -49,10 +55,15 @@ export default function CourierHandover({
     }, [parcels]);
 
     const [courier, setCourier] = useState<string>(couriers[0]?.[0] ?? '');
-    const inPile = useMemo(
+    const pile = useMemo(
         () => couriers.find(([c]) => c === courier)?.[1] ?? [],
         [couriers, courier],
     );
+    const inPile = useMemo(
+        () => pile.filter((p) => held[p.id] === undefined),
+        [pile, held],
+    );
+    const heldHere = pile.filter((p) => held[p.id] !== undefined);
 
     const form = useForm<{
         warehouse_id: number | null;
@@ -98,6 +109,13 @@ export default function CourierHandover({
 
         if (!hit) {
             toast.error(`${code} is not a packed parcel waiting here.`);
+            navigator.vibrate?.([120, 80, 120]);
+
+            return;
+        }
+
+        if (held[hit.id] !== undefined) {
+            toast.error(`${hit.awb} stays back: ${held[hit.id]}`);
             navigator.vibrate?.([120, 80, 120]);
 
             return;
@@ -243,6 +261,46 @@ export default function CourierHandover({
                                     </li>
                                 ))}
                             </ul>
+
+                            {heldHere.length > 0 && (
+                                <div className="rounded-2xl border-2 border-red-600 bg-red-500/10 p-3 text-sm">
+                                    <p className="font-semibold text-red-700 dark:text-red-300">
+                                        {heldHere.length} parcel
+                                        {heldHere.length > 1 ? 's' : ''} stay
+                                        back: packing not verified
+                                    </p>
+                                    <ul className="mt-1 space-y-1">
+                                        {heldHere.map((p) => (
+                                            <li key={p.id}>
+                                                <Link
+                                                    href={
+                                                        evidenceIndex({
+                                                            query: {
+                                                                q:
+                                                                    p.awb ??
+                                                                    p.order_number ??
+                                                                    '',
+                                                            },
+                                                        }).url
+                                                    }
+                                                    className="font-mono font-medium underline-offset-2 hover:underline"
+                                                >
+                                                    {p.awb ?? p.order_number}
+                                                </Link>
+                                                <span className="text-muted-foreground">
+                                                    {' '}
+                                                    · {held[p.id]}
+                                                </span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <p className="text-muted-foreground mt-1 text-xs">
+                                        Keep them aside. A supervisor can check
+                                        and let one go from its packing evidence
+                                        page.
+                                    </p>
+                                </div>
+                            )}
 
                             <div className="space-y-1">
                                 <Label htmlFor="received_by">

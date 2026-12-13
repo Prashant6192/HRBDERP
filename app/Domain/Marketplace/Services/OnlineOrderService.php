@@ -40,6 +40,7 @@ use App\Domain\Marketplace\Support\Cutoff;
 use App\Domain\Marketplace\Support\LabelFileStore;
 use App\Domain\MasterData\Enums\ItemType;
 use App\Domain\MasterData\Models\Item;
+use App\Domain\Packing\Services\PackingGate;
 use App\Domain\Warehousing\Enums\FacilityCapability;
 use App\Domain\Warehousing\Enums\WarehouseType;
 use App\Domain\Warehousing\Models\Warehouse;
@@ -1556,8 +1557,11 @@ class OnlineOrderService
     public function dispatch(Builder $visible, array $shipmentIds, User $user): int
     {
         return DB::transaction(function () use ($visible, $shipmentIds, $user): int {
+            // Parcels held for their packing evidence stay behind.
+            $held = array_keys(app(PackingGate::class)->blocked((clone $visible)->whereKey($shipmentIds)->where('status', ShipmentStatus::Packed->value)->get(['id', 'warehouse_id'])));
+
             return $visible
-                ->whereKey($shipmentIds)
+                ->whereKey(array_values(array_diff($shipmentIds, $held)))
                 ->where('status', ShipmentStatus::Packed->value)
                 ->update([
                     'status' => ShipmentStatus::HandedOver->value,
@@ -1642,6 +1646,14 @@ class OnlineOrderService
 
             if ($notPacked->isNotEmpty()) {
                 throw new OnlineOrderException('Only packed parcels can be handed over. Not packed: '.$notPacked->map(fn (Shipment $s) => $s->reference())->take(5)->implode(', ').'.');
+            }
+
+            // A store with camera tables that require it: no parcel leaves
+            // without verified packing evidence or a supervisor's override.
+            $held = app(PackingGate::class)->blocked($shipments);
+
+            if ($held !== []) {
+                throw new OnlineOrderException('Not verified, so not handed over: '.$shipments->whereIn('id', array_keys($held))->take(5)->map(fn (Shipment $s) => $s->reference().' — '.$held[$s->id])->implode(' ').' A supervisor can let a parcel go from its packing evidence page.');
             }
 
             $now = now();

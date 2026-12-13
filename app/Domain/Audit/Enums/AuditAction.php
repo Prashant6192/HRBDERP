@@ -48,6 +48,10 @@ enum AuditAction: string
     case Exported = 'exported';
     case Imported = 'imported';
 
+    case PackingOverride = 'packing.override';
+    case PackingReviewed = 'packing.review';
+    case PackingKeyIssued = 'packing.key_issued';
+
     public function label(): string
     {
         return match ($this) {
@@ -79,6 +83,9 @@ enum AuditAction: string
             self::StockConsumed => 'Consumed stock',
             self::Exported => 'Exported',
             self::Imported => 'Imported',
+            self::PackingOverride => 'Let a parcel go without packing proof',
+            self::PackingReviewed => 'Reviewed packing evidence',
+            self::PackingKeyIssued => 'Issued a recording service key',
         };
     }
 
@@ -96,6 +103,8 @@ enum AuditAction: string
             self::PermissionsChanged,
             self::Deleted,
             self::StockAdjusted,
+            self::PackingOverride,
+            self::PackingKeyIssued,
         ], strict: true);
     }
 }

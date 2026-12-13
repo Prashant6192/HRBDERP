@@ -124,6 +124,7 @@ enum RoleName: string
                 'qc.view', 'sales.view', 'sales.export',
                 'dispatch.view', 'dispatch.export',
                 'marketplace.view', 'costing.view', 'costing.export',
+                'packing.view', 'packing.dashboard', 'packing.export',
                 'report.view', 'assistant.view', 'report.export',
                 'approval.view', 'approval.act',
                 'document.*',
@@ -191,6 +192,10 @@ enum RoleName: string
                 // brands and uploads stay with the Dispatch Manager.
                 'marketplace.view', 'marketplace.print', 'marketplace.pack',
                 'marketplace.handover', 'marketplace.return',
+                // The depot's packing evidence: look, pass a held packing,
+                // let one go with a reason, and the cameras' setup.
+                'packing.view', 'packing.dashboard', 'packing.export', 'packing.dispute',
+                'packing.review', 'packing.override', 'packing.configure',
             ],
 
             self::PurchaseManager => [
@@ -257,6 +262,8 @@ enum RoleName: string
                 'inventory.view',
                 'sales.view', 'sales.create', 'sales.edit', 'sales.export',
                 'marketplace.*',
+                // Answering marketplace disputes with the packing proof.
+                'packing.view', 'packing.dashboard', 'packing.export', 'packing.dispute',
                 'dispatch.view',
                 'report.view', 'assistant.view', 'report.export',
             ],
@@ -278,6 +285,7 @@ enum RoleName: string
                 'dispatch.*',
                 // Marketplace parcels leave through the same gate.
                 'marketplace.*',
+                'packing.*',
                 'report.view', 'assistant.view',
                 'document.view',
             ],

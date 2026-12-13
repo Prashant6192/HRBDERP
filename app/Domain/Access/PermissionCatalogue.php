@@ -169,6 +169,15 @@ final class PermissionCatalogue
             'group' => 'Commercial',
             'abilities' => ['view', 'upload', 'print', 'pack', 'handover', 'return', 'manage', 'import', 'reconcile', 'export'],
         ],
+        // Camera-verified packing: see the evidence, the dashboard, download
+        // the proof for a dispute, record a complaint, pass a held packing
+        // after looking at it, let a parcel go without its proof, and set
+        // up the cameras.
+        'packing' => [
+            'label' => 'Packing verification',
+            'group' => 'Commercial',
+            'abilities' => ['view', 'dashboard', 'export', 'dispute', 'review', 'override', 'configure'],
+        ],
         'costing' => [
             'label' => 'Costing',
             'group' => 'Commercial',

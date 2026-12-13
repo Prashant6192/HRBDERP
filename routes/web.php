@@ -58,6 +58,10 @@ use App\Http\Controllers\OnlineOrders\ListingController;
 use App\Http\Controllers\OnlineOrders\OnlineOrderController;
 use App\Http\Controllers\OnlineOrders\OnlineOrderReportController;
 use App\Http\Controllers\OnlineOrders\ReturnController;
+use App\Http\Controllers\Packing\PackingDashboardController;
+use App\Http\Controllers\Packing\PackingEvidenceController;
+use App\Http\Controllers\Packing\PackingSetupController;
+use App\Http\Controllers\Packing\PackingStationController;
 use App\Http\Controllers\Planning\MaterialRequestController;
 use App\Http\Controllers\Planning\ProductionPlanController;
 use App\Http\Controllers\Procurement\GoodsReceiptController;
@@ -136,6 +140,12 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
     Route::post('floor/pack/open', [ParcelController::class, 'open'])->name('floor.pack.open');
     Route::get('floor/pack/product', [ParcelController::class, 'product'])->name('floor.pack.product');
     Route::post('floor/pack/{shipment}/cancel', [ParcelController::class, 'cancelInHand'])->name('floor.pack.cancel');
+    // A packing at a camera table: started by the label, checked scan by scan.
+    Route::post('floor/pack/sessions', [PackingStationController::class, 'start'])->name('floor.pack.sessions.start');
+    Route::post('floor/pack/sessions/{session:uuid}/scan', [PackingStationController::class, 'scan'])->name('floor.pack.sessions.scan');
+    Route::post('floor/pack/sessions/{session:uuid}/by-eye', [PackingStationController::class, 'byEye'])->name('floor.pack.sessions.by-eye');
+    Route::post('floor/pack/sessions/{session:uuid}/abandon', [PackingStationController::class, 'abandon'])->name('floor.pack.sessions.abandon');
+    Route::get('floor/pack/stations/{station}/status', [PackingStationController::class, 'status'])->name('floor.pack.stations.status');
     Route::get('floor/handover', [ParcelController::class, 'handover'])->name('floor.handover');
     Route::post('floor/handover', [ParcelController::class, 'storeHandover'])->name('floor.handover.store');
     Route::get('floor/return', [ReturnController::class, 'floor'])->name('floor.return');
@@ -241,6 +251,32 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
 
     // Online orders: the marketplaces' labels, from the agency's upload to
     // the courier's pickup.
+    // Camera-verified packing: the evidence, the dashboard, the setup.
+    Route::get('packing/evidence', [PackingEvidenceController::class, 'index'])->name('packing.evidence.index');
+    Route::get('packing/evidence/{session:uuid}', [PackingEvidenceController::class, 'show'])->name('packing.evidence.show');
+    Route::get('packing/evidence/{session:uuid}/files/{evidence}', [PackingEvidenceController::class, 'file'])->name('packing.evidence.file');
+    Route::get('packing/evidence/{session:uuid}/package', [PackingEvidenceController::class, 'package'])->name('packing.evidence.download');
+    Route::post('packing/evidence/{session:uuid}/verify', [PackingEvidenceController::class, 'verifyFiles'])->name('packing.evidence.verify');
+    Route::post('packing/evidence/{session:uuid}/review', [PackingEvidenceController::class, 'review'])->name('packing.evidence.review');
+    Route::post('packing/evidence/{session:uuid}/dispute', [PackingEvidenceController::class, 'dispute'])->name('packing.evidence.dispute');
+    Route::post('packing/evidence/{session:uuid}/resolve', [PackingEvidenceController::class, 'resolve'])->name('packing.evidence.resolve');
+    Route::post('packing/parcels/{shipment}/override', [PackingEvidenceController::class, 'override'])->name('packing.override');
+    Route::get('packing/dashboard', [PackingDashboardController::class, 'index'])->name('packing.dashboard');
+    Route::get('packing/dashboard/live', [PackingDashboardController::class, 'live'])->name('packing.dashboard.live');
+    Route::get('packing/setup', [PackingSetupController::class, 'index'])->name('packing.setup');
+    Route::post('packing/setup/agents', [PackingSetupController::class, 'storeAgent'])->name('packing.setup.agents.store');
+    Route::patch('packing/setup/agents/{agent}', [PackingSetupController::class, 'updateAgent'])->name('packing.setup.agents.update');
+    Route::post('packing/setup/agents/{agent}/key', [PackingSetupController::class, 'rotateKey'])->name('packing.setup.agents.key');
+    Route::post('packing/setup/stations', [PackingSetupController::class, 'storeStation'])->name('packing.setup.stations.store');
+    Route::patch('packing/setup/stations/{station}', [PackingSetupController::class, 'updateStation'])->name('packing.setup.stations.update');
+    Route::post('packing/setup/stations/{station}/cameras', [PackingSetupController::class, 'storeCamera'])->name('packing.setup.cameras.store');
+    Route::patch('packing/setup/cameras/{camera}', [PackingSetupController::class, 'updateCamera'])->name('packing.setup.cameras.update');
+    Route::post('packing/setup/cameras/{camera}/test', [PackingSetupController::class, 'testCamera'])->name('packing.setup.cameras.test');
+    Route::get('packing/setup/cameras/{camera}/preview', [PackingSetupController::class, 'preview'])->name('packing.setup.cameras.preview');
+    Route::get('packing/setup/commands/{command}', [PackingSetupController::class, 'command'])->name('packing.setup.commands.show');
+    Route::put('packing/setup/retention', [PackingSetupController::class, 'updateRetention'])->name('packing.setup.retention');
+    Route::put('packing/setup/weights', [PackingSetupController::class, 'updateWeights'])->name('packing.setup.weights');
+
     Route::get('online-orders', [OnlineOrderController::class, 'index'])->name('online-orders.index');
     Route::get('online-orders/upload', [OnlineOrderController::class, 'create'])->name('online-orders.create');
     Route::post('online-orders', [OnlineOrderController::class, 'store'])->name('online-orders.store');

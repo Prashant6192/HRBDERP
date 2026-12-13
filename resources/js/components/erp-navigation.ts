@@ -3,6 +3,7 @@ import {
     ArrowUpFromLine,
     BarChart3,
     Beaker,
+    Camera,
     Bot,
     Boxes,
     Building2,
@@ -38,6 +39,7 @@ import {
     Undo2,
     Upload,
     Users,
+    Video,
     Warehouse,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -47,6 +49,11 @@ import { index as approvalsIndex } from '@/routes/approvals';
 import { index as assistantIndex } from '@/routes/assistant';
 import { index as auditIndex } from '@/routes/audit';
 import { index as brandsIndex } from '@/routes/brands';
+import {
+    dashboard as packingDashboard,
+    setup as packingSetup,
+} from '@/routes/packing';
+import { index as packingEvidence } from '@/routes/packing/evidence';
 import {
     index as clientsIndex,
     profitability as clientsProfitability,
@@ -433,6 +440,28 @@ export function placeGroups(place: Place, places: Place[]): ErpNavGroup[] {
                             icon: Undo2,
                             permission: 'marketplace.return',
                             keywords: 'rto',
+                        },
+                        {
+                            title: 'Packing evidence',
+                            href: packingEvidence().url,
+                            icon: Video,
+                            permission: 'packing.view',
+                            keywords:
+                                'camera video proof complaint dispute awb cctv',
+                        },
+                        {
+                            title: 'Packing dashboard',
+                            href: packingDashboard().url,
+                            icon: Gauge,
+                            permission: 'packing.dashboard',
+                            keywords: 'packer accuracy verified camera',
+                        },
+                        {
+                            title: 'Packing cameras',
+                            href: packingSetup().url,
+                            icon: Camera,
+                            permission: 'packing.configure',
+                            keywords: 'ezviz cctv rtsp station table setup',
                         },
                         {
                             title: 'SKU mapping',
